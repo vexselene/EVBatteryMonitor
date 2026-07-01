@@ -1,0 +1,47 @@
+# Android Studio
+*.iml
+.gradle
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.DS_Store
+.idea/
+
+# Built application files
+*.apk
+*.ap_
+*.aab
+
+# Java class files
+*.class
+
+# Generated files
+bin/
+gen/
+out/
+build/
+/build
+/captures
+
+# Native build files
+.externalNativeBuild
+.cxx
+
+# Gradle files
+.gradle/
+gradle-wrapper.jar
+local.properties
+
+# Version control
+.vscode/
+
+# Keystore files (sensitive)
+*.jks
+*.keystore
+
+# Log files
+*.log
