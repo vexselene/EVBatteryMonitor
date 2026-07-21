@@ -53,6 +53,7 @@ public class BluetoothDataSource implements DeviceDataSource {
     private final MutableLiveData<String>       authStatusLiveData       = new MutableLiveData<>();
 
     private final ExecutorService executor    = Executors.newSingleThreadExecutor();
+    private final ExecutorService readExecutor = Executors.newCachedThreadPool();
     private final Handler         mainHandler = new Handler(Looper.getMainLooper());
     private final Gson            gson        = new Gson();
 
@@ -185,25 +186,35 @@ public class BluetoothDataSource implements DeviceDataSource {
     private boolean runAuth() {
         postAuthStatus("AUTHENTICATING");
         try {
-            boolean firstPair   = (savedToken == null);
-            String  tokenToSend = firstPair
+            boolean firstPair = (savedToken == null);
+            String tokenToSend = firstPair
                     ? UUID.randomUUID().toString().replace("-", "")
                     : savedToken;
 
-            Log.d(TAG, firstPair ? "First pair — sending generated token" : "Sending stored token");
+            Log.d(TAG, "=== AUTH DEBUG ===");
+            Log.d(TAG, "firstPair = " + firstPair);
+            Log.d(TAG, "savedToken = " + (savedToken == null ? "null" : "[" + savedToken + "] length=" + savedToken.length()));
+            Log.d(TAG, "tokenToSend = [" + tokenToSend + "] length=" + tokenToSend.length());
 
-            writeLine("AUTH " + tokenToSend);
+            String authLine = "AUTH " + tokenToSend;
+            Log.d(TAG, "Full auth line = [" + authLine + "] length=" + authLine.length());
 
-            // Read auth response with 5-second timeout using Future
+            writeLine(authLine);
+
             String response = readLineWithTimeout(5, TimeUnit.SECONDS);
+
+            Log.d(TAG, "Raw response = " + (response == null ? "null" : "[" + response + "]"));
+            if (response != null) {
+                Log.d(TAG, "Response trimmed = [" + response.trim() + "]");
+                Log.d(TAG, "Response length = " + response.length());
+                Log.d(TAG, "Response bytes = " + bytesToHex(response.getBytes()));
+            }
 
             if (response == null) {
                 Log.e(TAG, "No response from ESP32 (timeout)");
                 postAuthStatus("AUTH_FAILED");
                 return false;
             }
-
-            Log.d(TAG, "ESP32 auth response: " + response.trim());
 
             switch (response.trim()) {
                 case "AUTH_OK":
@@ -218,6 +229,7 @@ public class BluetoothDataSource implements DeviceDataSource {
                     return true;
 
                 case "AUTH_FAIL":
+                    Log.w(TAG, "ESP32 rejected token. Clearing saved token if not first pair.");
                     if (!firstPair) clearSavedToken();
                     postAuthStatus("AUTH_FAILED");
                     return false;
@@ -227,7 +239,7 @@ public class BluetoothDataSource implements DeviceDataSource {
                     return false;
 
                 default:
-                    Log.e(TAG, "Unknown ESP32 response: " + response);
+                    Log.e(TAG, "Unknown ESP32 response: [" + response + "]");
                     postAuthStatus("AUTH_FAILED");
                     return false;
             }
@@ -238,12 +250,21 @@ public class BluetoothDataSource implements DeviceDataSource {
         }
     }
 
+    // Helper for debug
+    private String bytesToHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder();
+        for (byte b : bytes) {
+            sb.append(String.format("%02X ", b));
+        }
+        return sb.toString();
+    }
+
     /**
      * Read a line from the Bluetooth socket with a timeout.
      * Uses a separate thread to avoid blocking forever.
      */
     private String readLineWithTimeout(long timeout, TimeUnit unit) throws IOException {
-        Future<String> future = executor.submit(new Callable<String>() {
+        Future<String> future = readExecutor.submit(new Callable<String>() {
             @Override
             public String call() throws Exception {
                 if (reader == null) return null;
@@ -255,7 +276,7 @@ public class BluetoothDataSource implements DeviceDataSource {
             return future.get(timeout, unit);
         } catch (TimeoutException e) {
             Log.w(TAG, "Read timeout after " + timeout + " " + unit);
-            future.cancel(true); // interrupt the blocking read
+            future.cancel(true);
             return null;
         } catch (Exception e) {
             Log.e(TAG, "Read error: " + e.getMessage());

@@ -209,22 +209,46 @@ void loop() {
 }
 
 // ============================================================
-// AUTH HANDLER
+// AUTH HANDLER - debug
 // ============================================================
 void handleAuthLine(String line) {
+
+    // Ensure MAC is captured if callback just fired
+    if (sppConnectFlag) {
+        sppConnectFlag = false;
+        clientMAC = String(pendingMAC);
+        sppOpened = true;
+        isAuthenticated = false;
+        authAttempts = 0;
+        authTimedOut = false;
+        connectedAt = millis();
+        Serial.println("SPP OPEN (from auth): " + clientMAC);
+    }
+
+    Serial.println("=== AUTH DEBUG ===");
+    Serial.println("Raw RX line: [" + line + "]");
+    Serial.println("RX line length: " + String(line.length()));
+
     if (line.length() <= 5) {
-        Serial.println("Malformed AUTH line.");
+        Serial.println("REJECT: line too short (<=5)");
         SerialBT.println("AUTH_FAIL");
         return;
     }
 
-    String received = line.substring(5);
+    String received = line.substring(5);   // strip "AUTH "
     received.trim();
-
-    Serial.println("Auth attempt received.");
+    
+    Serial.println("After strip+trim: [" + received + "]");
+    Serial.println("Received length: " + String(received.length()));
+    Serial.println("isPaired: " + String(isPaired ? "true" : "false"));
+    Serial.println("authToken empty: " + String(authToken.equals("") ? "true" : "false"));
+    Serial.println("Stored authToken: [" + authToken + "]");
+    Serial.println("clientMAC: [" + clientMAC + "]");
+    Serial.println("pairedMAC: [" + pairedMAC + "]");
 
     // ── First pair: NVS is empty ─────────────────────────────
     if (!isPaired || authToken.equals("")) {
+        Serial.println("PATH: First pair");
         authToken = received;
 
         prefs.begin(NS, false);
@@ -235,20 +259,21 @@ void handleAuthLine(String line) {
         pairedMAC = clientMAC;
         isPaired  = true;
 
-        Serial.println("First pair — token and MAC saved.");
-        Serial.println("Locked to MAC: " + pairedMAC);
+        Serial.println("Saved token: [" + authToken + "]");
+        Serial.println("Saved MAC: [" + pairedMAC + "]");
 
         isAuthenticated = true;
         authAttempts    = 0;
         SerialBT.println("AUTH_NEW_OK");
-        Serial.println("AUTH_NEW_OK sent. Streaming starts.");
+        Serial.println("SENT: AUTH_NEW_OK");
         sendSensorData();
         return;
     }
 
-    // ── MAC check: reject unknown devices ────────────────────
+    // ── MAC check ────────────────────────────────────────────
     if (isPaired && !clientMAC.equals("") && !clientMAC.equals(pairedMAC)) {
-        Serial.println("Unknown MAC rejected: " + clientMAC);
+        Serial.println("REJECT: MAC mismatch");
+        Serial.println("clientMAC=[" + clientMAC + "] pairedMAC=[" + pairedMAC + "]");
         SerialBT.println("AUTH_FAIL");
         delay(300);
         SerialBT.disconnect();
@@ -256,13 +281,17 @@ void handleAuthLine(String line) {
     }
 
     // ── Token check ──────────────────────────────────────────
+    Serial.println("Comparing: received=[" + received + "] vs stored=[" + authToken + "]");
+    
     if (received.equals(authToken)) {
+        Serial.println("PATH: Token match");
         isAuthenticated = true;
         authAttempts    = 0;
         SerialBT.println("AUTH_OK");
-        Serial.println("AUTH_OK — streaming starts.");
+        Serial.println("SENT: AUTH_OK");
         sendSensorData();
     } else {
+        Serial.println("PATH: Token mismatch");
         authAttempts++;
         Serial.printf("Auth FAIL %d/%d\n", authAttempts, MAX_AUTH_ATTEMPTS);
         SerialBT.println("AUTH_FAIL");
@@ -276,7 +305,6 @@ void handleAuthLine(String line) {
         }
     }
 }
-
 // ============================================================
 // COMMAND HANDLER
 // ============================================================
