@@ -21,20 +21,16 @@ BluetoothSerial SerialBT;
 Preferences     prefs;
 
 const char* NS          = "secure";
-const char* KEY_MAC     = "pairedMAC";
 const char* KEY_TOKEN   = "authToken";
 
-// ─── Persistent state (loaded from NVS on boot) ──────────────
-String  pairedMAC  = "";
+// ─── Persistent state ──────────────────────────────────────
 String  authToken  = "";
 bool    isPaired   = false;
 
-// ─── Per-connection state (reset on every disconnect) ─────────
+// ─── Per-connection state ─────────────────────────────────
 volatile bool   sppConnectFlag    = false;
 volatile bool   sppDisconnectFlag = false;
-char            pendingMAC[18]    = {0};
 
-String          clientMAC       = "";
 bool            sppOpened       = false;
 bool            isAuthenticated = false;
 int             authAttempts    = 0;
@@ -65,18 +61,11 @@ void setup() {
 
     // ── Load NVS ────────────────────────────────────────────
     prefs.begin(NS, true);
-    pairedMAC = prefs.getString(KEY_MAC,   "");
-    authToken  = prefs.getString(KEY_TOKEN, "");
+    authToken = prefs.getString(KEY_TOKEN, "");
     prefs.end();
 
-    if (pairedMAC != "") {
-        isPaired = true;
-        Serial.println("Paired MAC loaded: " + pairedMAC);
-    } else {
-        Serial.println("No paired MAC — first connection will pair.");
-    }
-
     if (authToken != "") {
+        isPaired = true;
         Serial.println("Token loaded from NVS.");
     } else {
         Serial.println("No token in NVS — waiting for app to pair.");
@@ -92,12 +81,6 @@ void setup() {
         Serial.println("Bluetooth ready: EVBatteryMonitor");
     }
 
-    // Print own BT MAC in same format as Android
-    uint8_t mac[6];
-    esp_read_mac(mac, ESP_MAC_BT);
-    Serial.printf("BT MAC: %02X:%02X:%02X:%02X:%02X:%02X\n",
-                  mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-
     Serial.println("Waiting for connection...");
 }
 
@@ -105,30 +88,27 @@ void setup() {
 // MAIN LOOP
 // ============================================================
 void loop() {
-
-    // ── Process SPP callback flags in safe context ───────────
+    // ── Process SPP callback flags ───────────────────────────
     if (sppConnectFlag) {
         sppConnectFlag = false;
-        clientMAC = String(pendingMAC);
         sppOpened = true;
         isAuthenticated = false;
         authAttempts = 0;
         authTimedOut = false;
         connectedAt = millis();
-        Serial.println("SPP OPEN: " + clientMAC);
+        Serial.println("SPP OPEN");
     }
 
     if (sppDisconnectFlag) {
         sppDisconnectFlag = false;
-        Serial.println("SPP CLOSE: " + clientMAC);
-        clientMAC = "";
+        Serial.println("SPP CLOSE");
         sppOpened = false;
         isAuthenticated = false;
         authAttempts = 0;
         authTimedOut = false;
     }
 
-    // ── Reset button (hold 3 s) ──────────────────────────────
+    // ── Reset button ─────────────────────────────────────────
     if (digitalRead(RESET_PIN) == LOW) {
         unsigned long held = millis();
         Serial.println("Reset button held — release within 3 s to cancel...");
@@ -145,6 +125,15 @@ void loop() {
 
     // ── No client ────────────────────────────────────────────
     if (!SerialBT.hasClient()) {
+        // CRITICAL: Always clear auth state when client is gone
+        if (isAuthenticated || sppOpened) {
+            isAuthenticated = false;
+            authAttempts = 0;
+            authTimedOut = false;
+            sppOpened = false;
+            Serial.println("Client gone — state cleared.");
+        }
+        
         static unsigned long lastBlink = 0;
         if (millis() - lastBlink > 800) {
             lastBlink = millis();
@@ -188,7 +177,7 @@ void loop() {
         }
     }
 
-    // ── Periodic sensor data (authenticated only) ────────────
+    // ── Periodic sensor data ─────────────────────────────────
     if (isAuthenticated) {
         static unsigned long lastSend = 0;
         if (millis() - lastSend > 2000) {
@@ -209,84 +198,49 @@ void loop() {
 }
 
 // ============================================================
-// AUTH HANDLER - debug
+// AUTH HANDLER
 // ============================================================
 void handleAuthLine(String line) {
-
-    // Ensure MAC is captured if callback just fired
-    if (sppConnectFlag) {
-        sppConnectFlag = false;
-        clientMAC = String(pendingMAC);
-        sppOpened = true;
-        isAuthenticated = false;
-        authAttempts = 0;
-        authTimedOut = false;
-        connectedAt = millis();
-        Serial.println("SPP OPEN (from auth): " + clientMAC);
-    }
-
     Serial.println("=== AUTH DEBUG ===");
     Serial.println("Raw RX line: [" + line + "]");
-    Serial.println("RX line length: " + String(line.length()));
 
     if (line.length() <= 5) {
-        Serial.println("REJECT: line too short (<=5)");
+        Serial.println("REJECT: too short");
         SerialBT.println("AUTH_FAIL");
         return;
     }
 
-    String received = line.substring(5);   // strip "AUTH "
+    String received = line.substring(5);
     received.trim();
     
-    Serial.println("After strip+trim: [" + received + "]");
-    Serial.println("Received length: " + String(received.length()));
+    Serial.println("Token: [" + received + "]");
     Serial.println("isPaired: " + String(isPaired ? "true" : "false"));
-    Serial.println("authToken empty: " + String(authToken.equals("") ? "true" : "false"));
-    Serial.println("Stored authToken: [" + authToken + "]");
-    Serial.println("clientMAC: [" + clientMAC + "]");
-    Serial.println("pairedMAC: [" + pairedMAC + "]");
+    Serial.println("Stored: [" + authToken + "]");
 
-    // ── First pair: NVS is empty ─────────────────────────────
+    // ── First pair ───────────────────────────────────────────
     if (!isPaired || authToken.equals("")) {
         Serial.println("PATH: First pair");
         authToken = received;
 
         prefs.begin(NS, false);
         prefs.putString(KEY_TOKEN, authToken);
-        prefs.putString(KEY_MAC,   clientMAC);
         prefs.end();
 
-        pairedMAC = clientMAC;
-        isPaired  = true;
-
-        Serial.println("Saved token: [" + authToken + "]");
-        Serial.println("Saved MAC: [" + pairedMAC + "]");
+        isPaired = true;
 
         isAuthenticated = true;
-        authAttempts    = 0;
+        authAttempts = 0;
         SerialBT.println("AUTH_NEW_OK");
         Serial.println("SENT: AUTH_NEW_OK");
         sendSensorData();
         return;
     }
 
-    // ── MAC check ────────────────────────────────────────────
-    if (isPaired && !clientMAC.equals("") && !clientMAC.equals(pairedMAC)) {
-        Serial.println("REJECT: MAC mismatch");
-        Serial.println("clientMAC=[" + clientMAC + "] pairedMAC=[" + pairedMAC + "]");
-        SerialBT.println("AUTH_FAIL");
-        delay(300);
-        SerialBT.disconnect();
-        return;
-    }
-
     // ── Token check ──────────────────────────────────────────
-    Serial.println("Comparing: received=[" + received + "] vs stored=[" + authToken + "]");
-    
     if (received.equals(authToken)) {
         Serial.println("PATH: Token match");
         isAuthenticated = true;
-        authAttempts    = 0;
+        authAttempts = 0;
         SerialBT.println("AUTH_OK");
         Serial.println("SENT: AUTH_OK");
         sendSensorData();
@@ -297,7 +251,7 @@ void handleAuthLine(String line) {
         SerialBT.println("AUTH_FAIL");
 
         if (authAttempts >= MAX_AUTH_ATTEMPTS) {
-            Serial.println("Lockout — disconnecting.");
+            Serial.println("Lockout");
             SerialBT.println("AUTH_LOCKOUT");
             delay(300);
             SerialBT.disconnect();
@@ -305,6 +259,7 @@ void handleAuthLine(String line) {
         }
     }
 }
+
 // ============================================================
 // COMMAND HANDLER
 // ============================================================
@@ -368,17 +323,14 @@ void resetPairing() {
     Serial.println("=== PAIRING RESET ===");
 
     prefs.begin(NS, false);
-    prefs.remove(KEY_MAC);
     prefs.remove(KEY_TOKEN);
     prefs.end();
 
-    pairedMAC       = "";
     authToken       = "";
     isPaired        = false;
     isAuthenticated = false;
     authAttempts    = 0;
     authTimedOut    = false;
-    clientMAC       = "";
     sppOpened       = false;
 
     for (int i = 0; i < 3; i++) {
@@ -390,22 +342,14 @@ void resetPairing() {
 }
 
 // ============================================================
-// SPP CALLBACK — ISR-safe, no Serial/String operations
-// Store bytes as-is to match Android MAC format
+// SPP CALLBACK
 // ============================================================
 extern "C" void spp_callback(esp_spp_cb_event_t event, esp_spp_cb_param_t *param) {
     switch (event) {
         case ESP_SPP_SRV_OPEN_EVT:
-        case ESP_SPP_OPEN_EVT: {
-            uint8_t *bda = (event == ESP_SPP_SRV_OPEN_EVT)
-                           ? param->srv_open.rem_bda
-                           : param->open.rem_bda;
-            // Store bytes as-is — matches Android getRemoteDevice() format
-            sprintf(pendingMAC, "%02X:%02X:%02X:%02X:%02X:%02X",
-                    bda[0], bda[1], bda[2], bda[3], bda[4], bda[5]);
+        case ESP_SPP_OPEN_EVT:
             sppConnectFlag = true;
             break;
-        }
 
         case ESP_SPP_CLOSE_EVT:
             sppDisconnectFlag = true;
