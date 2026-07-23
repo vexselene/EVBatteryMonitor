@@ -1,11 +1,23 @@
 package com.vex.evbatterymonitor.data.model;
 
+import com.google.gson.annotations.SerializedName;
+
 public class DeviceStatus {
+    @SerializedName("battery")
     private boolean batteryPresent;
+
+    @SerializedName("compartment")
     private boolean compartmentClosed;
+
+    @SerializedName("alarm")
     private boolean alarmActive;
+
+    @SerializedName("distance")
     private float distanceCm;
+
+    @SerializedName("mode")
     private String mode;
+
     private long timestamp;
 
     public DeviceStatus() {
@@ -17,6 +29,7 @@ public class DeviceStatus {
         this.timestamp = System.currentTimeMillis();
     }
 
+    // getters and setters unchanged...
     public boolean isBatteryPresent() { return batteryPresent; }
     public boolean isCompartmentClosed() { return compartmentClosed; }
     public boolean isAlarmActive() { return alarmActive; }

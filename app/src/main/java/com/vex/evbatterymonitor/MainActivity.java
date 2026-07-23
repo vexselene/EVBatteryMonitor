@@ -256,7 +256,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void updateSensorUI(DeviceStatus status) {
-        if (status == null) return;
+        if (status == null) {
+            Log.w(TAG, "updateSensorUI: null status");
+            return;
+        }
+        Log.d(TAG, "UI update: battery=" + status.isBatteryPresent() +
+                " dist=" + status.getDistanceCm() +
+                " mode=" + status.getMode());
 
         statusText.setText(status.getStatusText());
         statusCard.setCardBackgroundColor(status.getStatusColor());
