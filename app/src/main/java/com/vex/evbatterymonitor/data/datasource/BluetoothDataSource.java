@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Base64;
 import android.util.Log;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
@@ -17,6 +18,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.IOException;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -31,8 +33,8 @@ import java.util.concurrent.TimeoutException;
  *   [App connects via RFCOMM]
  *        │
  *        ▼
- *   App sends "AUTH <token>\n"  immediately after socket opens.
- *   Token is loaded from SharedPreferences (or generated fresh on first pair).
+ *   App sends "AUTH <base64(xor_token)>\n"  immediately after socket opens.
+ *   Token is loaded from SharedPreferences (XOR-encrypted at rest).
  *        │
  *        ▼
  *   ESP32 replies:
@@ -66,7 +68,13 @@ public class BluetoothDataSource implements DeviceDataSource {
     private volatile boolean isAuthorized = false;
 
     private Context appContext;
-    private String  savedToken;
+    private String  savedToken;  // raw 32-char hex, decrypted in memory
+
+    // Same 16-byte key as ESP32
+    private static final byte[] XOR_KEY = {
+            0x42, 0x13, (byte)0xA7, (byte)0x9F, (byte)0xE2, (byte)0x88, 0x31, 0x5C,
+            0x77, (byte)0xDD, 0x04, (byte)0xB6, 0x1A, 0x3E, (byte)0xF0, 0x69
+    };
 
     // ─────────────────────────────────────────────────────────────────────────
     // Public API
@@ -187,14 +195,17 @@ public class BluetoothDataSource implements DeviceDataSource {
         postAuthStatus("AUTHENTICATING");
         try {
             boolean firstPair = (savedToken == null);
-            String tokenToSend = firstPair
+            String rawToken = firstPair
                     ? UUID.randomUUID().toString().replace("-", "")
                     : savedToken;
 
+            // XOR + Base64 obfuscate the token for wire transmission
+            String tokenToSend = xorBase64Encode(rawToken);
+
             Log.d(TAG, "=== AUTH DEBUG ===");
             Log.d(TAG, "firstPair = " + firstPair);
-            Log.d(TAG, "savedToken = " + (savedToken == null ? "null" : "[" + savedToken + "] length=" + savedToken.length()));
-            Log.d(TAG, "tokenToSend = [" + tokenToSend + "] length=" + tokenToSend.length());
+            Log.d(TAG, "rawToken = [" + rawToken + "] length=" + rawToken.length());
+            Log.d(TAG, "tokenToSend (XOR+Base64) = [" + tokenToSend + "] length=" + tokenToSend.length());
 
             String authLine = "AUTH " + tokenToSend;
             Log.d(TAG, "Full auth line = [" + authLine + "] length=" + authLine.length());
@@ -204,11 +215,6 @@ public class BluetoothDataSource implements DeviceDataSource {
             String response = readLineWithTimeout(5, TimeUnit.SECONDS);
 
             Log.d(TAG, "Raw response = " + (response == null ? "null" : "[" + response + "]"));
-            if (response != null) {
-                Log.d(TAG, "Response trimmed = [" + response.trim() + "]");
-                Log.d(TAG, "Response length = " + response.length());
-                Log.d(TAG, "Response bytes = " + bytesToHex(response.getBytes()));
-            }
 
             if (response == null) {
                 Log.e(TAG, "No response from ESP32 (timeout)");
@@ -223,7 +229,7 @@ public class BluetoothDataSource implements DeviceDataSource {
                     return true;
 
                 case "AUTH_NEW_OK":
-                    persistToken(tokenToSend);
+                    persistToken(rawToken);
                     isAuthorized = true;
                     postAuthStatus("AUTH_PAIRED");
                     return true;
@@ -247,40 +253,6 @@ public class BluetoothDataSource implements DeviceDataSource {
             Log.e(TAG, "Auth error: " + e.getMessage());
             postAuthStatus("AUTH_FAILED");
             return false;
-        }
-    }
-
-    // Helper for debug
-    private String bytesToHex(byte[] bytes) {
-        StringBuilder sb = new StringBuilder();
-        for (byte b : bytes) {
-            sb.append(String.format("%02X ", b));
-        }
-        return sb.toString();
-    }
-
-    /**
-     * Read a line from the Bluetooth socket with a timeout.
-     * Uses a separate thread to avoid blocking forever.
-     */
-    private String readLineWithTimeout(long timeout, TimeUnit unit) throws IOException {
-        Future<String> future = readExecutor.submit(new Callable<String>() {
-            @Override
-            public String call() throws Exception {
-                if (reader == null) return null;
-                return reader.readLine();
-            }
-        });
-
-        try {
-            return future.get(timeout, unit);
-        } catch (TimeoutException e) {
-            Log.w(TAG, "Read timeout after " + timeout + " " + unit);
-            future.cancel(true);
-            return null;
-        } catch (Exception e) {
-            Log.e(TAG, "Read error: " + e.getMessage());
-            return null;
         }
     }
 
@@ -313,7 +285,67 @@ public class BluetoothDataSource implements DeviceDataSource {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Helpers
+    // XOR + Base64 helpers (safe for string transmission)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /** XOR the bytes, then Base64-encode for safe ASCII transmission */
+    private String xorBase64Encode(String input) {
+        byte[] in = input.getBytes(StandardCharsets.UTF_8);
+        byte[] out = new byte[in.length];
+        for (int i = 0; i < in.length; i++) {
+            out[i] = (byte)(in[i] ^ XOR_KEY[i % XOR_KEY.length]);
+        }
+        return Base64.encodeToString(out, Base64.NO_WRAP);
+    }
+
+    /** Base64-decode, then XOR to recover original string */
+    private String xorBase64Decode(String input) {
+        byte[] in = Base64.decode(input, Base64.NO_WRAP);
+        byte[] out = new byte[in.length];
+        for (int i = 0; i < in.length; i++) {
+            out[i] = (byte)(in[i] ^ XOR_KEY[i % XOR_KEY.length]);
+        }
+        return new String(out, StandardCharsets.UTF_8);
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Persistence (token encrypted at rest with same XOR)
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private String loadToken() {
+        if (appContext == null) return null;
+        String encrypted = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_TOKEN, null);
+        if (encrypted == null || encrypted.isEmpty()) return null;
+        String decrypted = xorBase64Decode(encrypted);
+        // Sanity check: decrypted token should be 32 hex chars
+        if (decrypted.length() != 32) {
+            Log.w(TAG, "Decrypted token has wrong length (" + decrypted.length() + "), clearing");
+            clearSavedToken();
+            return null;
+        }
+        return decrypted;
+    }
+
+    private void persistToken(String rawToken) {
+        savedToken = rawToken;
+        if (appContext == null) return;
+        String encrypted = xorBase64Encode(rawToken);
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_TOKEN, encrypted).apply();
+        Log.d(TAG, "Token encrypted and persisted");
+    }
+
+    private void clearSavedToken() {
+        savedToken = null;
+        if (appContext == null) return;
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().remove(KEY_TOKEN).apply();
+        Log.w(TAG, "Saved token cleared");
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // I/O helpers
     // ─────────────────────────────────────────────────────────────────────────
 
     @FunctionalInterface interface SocketFactory { BluetoothSocket create() throws Exception; }
@@ -338,26 +370,28 @@ public class BluetoothDataSource implements DeviceDataSource {
         isConnected = false;
     }
 
-    private String loadToken() {
-        if (appContext == null) return null;
-        return appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_TOKEN, null);
-    }
+    /**
+     * Read a line from the Bluetooth socket with a timeout.
+     */
+    private String readLineWithTimeout(long timeout, TimeUnit unit) throws IOException {
+        Future<String> future = readExecutor.submit(new Callable<String>() {
+            @Override
+            public String call() throws Exception {
+                if (reader == null) return null;
+                return reader.readLine();
+            }
+        });
 
-    private void persistToken(String token) {
-        savedToken = token;
-        if (appContext == null) return;
-        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit().putString(KEY_TOKEN, token).apply();
-        Log.d(TAG, "Token persisted to prefs");
-    }
-
-    private void clearSavedToken() {
-        savedToken = null;
-        if (appContext == null) return;
-        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit().remove(KEY_TOKEN).apply();
-        Log.w(TAG, "Saved token cleared — re-pair on next connect");
+        try {
+            return future.get(timeout, unit);
+        } catch (TimeoutException e) {
+            Log.w(TAG, "Read timeout after " + timeout + " " + unit);
+            future.cancel(true);
+            return null;
+        } catch (Exception e) {
+            Log.e(TAG, "Read error: " + e.getMessage());
+            return null;
+        }
     }
 
     private void postStatus(boolean connected, String msg) {

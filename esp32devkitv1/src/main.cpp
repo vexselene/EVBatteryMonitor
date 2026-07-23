@@ -10,27 +10,38 @@ void     handleAuthLine(String line);
 void     handleCommand(String command);
 void     sendSensorData();
 void     resetPairing();
+String   xorBase64Decode(String input);
+String   xorBase64Encode(String input);
 extern "C" void spp_callback(esp_spp_cb_event_t event, esp_spp_cb_param_t *param);
 
 // ─── Hardware ───────────────────────────────────────────────
 #define RESET_PIN   0
 #define LED_PIN     2
 
+// ─── Security ───────────────────────────────────────────────
+// Same 16-byte key as Android. NOT high security, just obfuscation.
+const uint8_t XOR_KEY[16] = {0x42, 0x13, 0xA7, 0x9F, 0xE2, 0x88, 0x31, 0x5C,
+                             0x77, 0xDD, 0x04, 0xB6, 0x1A, 0x3E, 0xF0, 0x69};
+
 // ─── Storage ────────────────────────────────────────────────
 BluetoothSerial SerialBT;
 Preferences     prefs;
 
 const char* NS          = "secure";
+const char* KEY_MAC     = "pairedMAC";
 const char* KEY_TOKEN   = "authToken";
 
 // ─── Persistent state ──────────────────────────────────────
-String  authToken  = "";
+String  pairedMAC  = "";
+String  authToken  = "";      // raw 32-char hex token, decrypted in memory
 bool    isPaired   = false;
 
 // ─── Per-connection state ─────────────────────────────────
 volatile bool   sppConnectFlag    = false;
 volatile bool   sppDisconnectFlag = false;
+char            pendingMAC[18]    = {0};
 
+String          clientMAC       = "";
 bool            sppOpened       = false;
 bool            isAuthenticated = false;
 int             authAttempts    = 0;
@@ -48,6 +59,76 @@ bool   alarmActive   = false;
 String mode          = "ARMED";
 
 // ============================================================
+// BASE64 + XOR HELPERS
+// ============================================================
+
+static const char BASE64_CHARS[] = 
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+int base64Decode(const char* input, uint8_t* output, int maxLen) {
+    int len = strlen(input);
+    int pad = 0;
+    if (len > 0 && input[len-1] == '=') pad++;
+    if (len > 1 && input[len-2] == '=') pad++;
+    
+    int outLen = 0;
+    uint32_t buf = 0;
+    int bits = 0;
+    
+    for (int i = 0; i < len - pad; i++) {
+        const char* p = strchr(BASE64_CHARS, input[i]);
+        if (!p) continue;
+        buf = (buf << 6) | (p - BASE64_CHARS);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            if (outLen < maxLen) output[outLen++] = (buf >> bits) & 0xFF;
+        }
+    }
+    return outLen;
+}
+
+String base64Encode(const uint8_t* input, int len) {
+    String out;
+    out.reserve(((len + 2) / 3) * 4);
+    int i = 0;
+    uint32_t buf;
+    while (i < len) {
+        buf = input[i++] << 16;
+        if (i < len) buf |= input[i++] << 8;
+        if (i < len) buf |= input[i++];
+        out += BASE64_CHARS[(buf >> 18) & 0x3F];
+        out += BASE64_CHARS[(buf >> 12) & 0x3F];
+        out += (i > len + 1) ? '=' : BASE64_CHARS[(buf >> 6) & 0x3F];
+        out += (i > len) ? '=' : BASE64_CHARS[buf & 0x3F];
+    }
+    return out;
+}
+
+/** Base64-decode, then XOR to recover original string */
+String xorBase64Decode(String input) {
+    uint8_t decoded[64];
+    int decodedLen = base64Decode(input.c_str(), decoded, sizeof(decoded));
+    
+    String out;
+    out.reserve(decodedLen);
+    for (int i = 0; i < decodedLen; i++) {
+        out += (char)(decoded[i] ^ XOR_KEY[i % 16]);
+    }
+    return out;
+}
+
+/** XOR the bytes, then Base64-encode for safe storage/transmission */
+String xorBase64Encode(String input) {
+    int len = input.length();
+    uint8_t xored[64];
+    for (int i = 0; i < len; i++) {
+        xored[i] = (uint8_t)(input[i] ^ XOR_KEY[i % 16]);
+    }
+    return base64Encode(xored, len);
+}
+
+// ============================================================
 // SETUP
 // ============================================================
 void setup() {
@@ -61,14 +142,20 @@ void setup() {
 
     // ── Load NVS ────────────────────────────────────────────
     prefs.begin(NS, true);
-    authToken = prefs.getString(KEY_TOKEN, "");
+    pairedMAC = prefs.getString(KEY_MAC,   "");
+    String encryptedToken = prefs.getString(KEY_TOKEN, "");
     prefs.end();
 
-    if (authToken != "") {
+    if (encryptedToken != "") {
+        authToken = xorBase64Decode(encryptedToken);
+    }
+
+    if (pairedMAC != "" && authToken != "") {
         isPaired = true;
+        Serial.println("Paired MAC loaded: " + pairedMAC);
         Serial.println("Token loaded from NVS.");
     } else {
-        Serial.println("No token in NVS — waiting for app to pair.");
+        Serial.println("No paired MAC — first connection will pair.");
     }
 
     // ── Bluetooth ────────────────────────────────────────────
@@ -91,17 +178,19 @@ void loop() {
     // ── Process SPP callback flags ───────────────────────────
     if (sppConnectFlag) {
         sppConnectFlag = false;
+        clientMAC = String(pendingMAC);
         sppOpened = true;
         isAuthenticated = false;
         authAttempts = 0;
         authTimedOut = false;
         connectedAt = millis();
-        Serial.println("SPP OPEN");
+        Serial.println("SPP OPEN: " + clientMAC);
     }
 
     if (sppDisconnectFlag) {
         sppDisconnectFlag = false;
-        Serial.println("SPP CLOSE");
+        Serial.println("SPP CLOSE: " + clientMAC);
+        clientMAC = "";
         sppOpened = false;
         isAuthenticated = false;
         authAttempts = 0;
@@ -125,7 +214,6 @@ void loop() {
 
     // ── No client ────────────────────────────────────────────
     if (!SerialBT.hasClient()) {
-        // CRITICAL: Always clear auth state when client is gone
         if (isAuthenticated || sppOpened) {
             isAuthenticated = false;
             authAttempts = 0;
@@ -213,20 +301,29 @@ void handleAuthLine(String line) {
     String received = line.substring(5);
     received.trim();
     
-    Serial.println("Token: [" + received + "]");
+    // Decrypt the obfuscated token from Android
+    String decrypted = xorBase64Decode(received);
+    
+    Serial.println("Encrypted token: [" + received + "]");
+    Serial.println("Decrypted token: [" + decrypted + "]");
     Serial.println("isPaired: " + String(isPaired ? "true" : "false"));
-    Serial.println("Stored: [" + authToken + "]");
+    Serial.println("clientMAC: [" + clientMAC + "]");
+    Serial.println("pairedMAC: [" + pairedMAC + "]");
 
-    // ── First pair ───────────────────────────────────────────
+    // ── First pair: NVS is empty ─────────────────────────────
     if (!isPaired || authToken.equals("")) {
         Serial.println("PATH: First pair");
-        authToken = received;
+        authToken = decrypted;
+        pairedMAC = clientMAC;
 
         prefs.begin(NS, false);
-        prefs.putString(KEY_TOKEN, authToken);
+        prefs.putString(KEY_TOKEN, xorBase64Encode(authToken));
+        prefs.putString(KEY_MAC,   pairedMAC);
         prefs.end();
 
         isPaired = true;
+
+        Serial.println("Saved token (encrypted) and MAC: " + pairedMAC);
 
         isAuthenticated = true;
         authAttempts = 0;
@@ -236,8 +333,18 @@ void handleAuthLine(String line) {
         return;
     }
 
+    // ── MAC check: reject unknown devices ────────────────────
+    if (isPaired && !clientMAC.equals("") && !clientMAC.equals(pairedMAC)) {
+        Serial.println("REJECT: MAC mismatch");
+        Serial.println("Expected: " + pairedMAC + ", Got: " + clientMAC);
+        SerialBT.println("AUTH_FAIL");
+        delay(300);
+        SerialBT.disconnect();
+        return;
+    }
+
     // ── Token check ──────────────────────────────────────────
-    if (received.equals(authToken)) {
+    if (decrypted.equals(authToken)) {
         Serial.println("PATH: Token match");
         isAuthenticated = true;
         authAttempts = 0;
@@ -246,6 +353,8 @@ void handleAuthLine(String line) {
         sendSensorData();
     } else {
         Serial.println("PATH: Token mismatch");
+        Serial.println("Expected: [" + authToken + "]");
+        Serial.println("Got:      [" + decrypted + "]");
         authAttempts++;
         Serial.printf("Auth FAIL %d/%d\n", authAttempts, MAX_AUTH_ATTEMPTS);
         SerialBT.println("AUTH_FAIL");
@@ -323,14 +432,17 @@ void resetPairing() {
     Serial.println("=== PAIRING RESET ===");
 
     prefs.begin(NS, false);
+    prefs.remove(KEY_MAC);
     prefs.remove(KEY_TOKEN);
     prefs.end();
 
+    pairedMAC       = "";
     authToken       = "";
     isPaired        = false;
     isAuthenticated = false;
     authAttempts    = 0;
     authTimedOut    = false;
+    clientMAC       = "";
     sppOpened       = false;
 
     for (int i = 0; i < 3; i++) {
@@ -347,9 +459,15 @@ void resetPairing() {
 extern "C" void spp_callback(esp_spp_cb_event_t event, esp_spp_cb_param_t *param) {
     switch (event) {
         case ESP_SPP_SRV_OPEN_EVT:
-        case ESP_SPP_OPEN_EVT:
+        case ESP_SPP_OPEN_EVT: {
+            uint8_t *bda = (event == ESP_SPP_SRV_OPEN_EVT)
+                           ? param->srv_open.rem_bda
+                           : param->open.rem_bda;
+            sprintf(pendingMAC, "%02X:%02X:%02X:%02X:%02X:%02X",
+                    bda[0], bda[1], bda[2], bda[3], bda[4], bda[5]);
             sppConnectFlag = true;
             break;
+        }
 
         case ESP_SPP_CLOSE_EVT:
             sppDisconnectFlag = true;
