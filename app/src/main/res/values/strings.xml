@@ -1,3 +1,23 @@
 <resources>
     <string name="app_name">EVBatteryMonitor</string>
+    <string name="app_display_name">EV Battery Monitor</string>
+    <string name="tagline">Secure Bluetooth Vehicle Guard</string>
+
+    <string name="auth_title_connecting">Connecting to device…</string>
+    <string name="auth_title_authenticating">Authenticating…</string>
+    <string name="auth_title_success">Connected securely</string>
+    <string name="auth_title_failed">Connection failed</string>
+    <string name="auth_title_lockout">Device locked out</string>
+    <string name="auth_title_disconnected">Not connected</string>
+    <string name="auth_title_permissions">Bluetooth permission required</string>
+    <string name="auth_title_bt_unavailable">Bluetooth unavailable</string>
+
+    <string name="btn_retry">Retry Connection</string>
+    <string name="btn_connect">Connect</string>
+    <string name="btn_grant_permissions">Grant Permissions</string>
+
+    <string name="label_connection_log">Connection Log</string>
+    <string name="label_activity_log">Activity Log</string>
+    <string name="label_disconnect">Disconnect</string>
+    <string name="label_clear">Clear</string>
 </resources>

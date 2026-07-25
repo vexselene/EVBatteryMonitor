@@ -91,22 +91,33 @@ int base64Decode(const char* input, uint8_t* output, int maxLen) {
 String base64Encode(const uint8_t* input, int len) {
     String out;
     out.reserve(((len + 2) / 3) * 4);
+    
     int i = 0;
-    uint32_t buf;
     while (i < len) {
-        buf = input[i++] << 16;
-        if (i < len) buf |= input[i++] << 8;
-        if (i < len) buf |= input[i++];
+        uint32_t buf = 0;
+        int bytes = 0;
+        
+        // Read up to 3 bytes
+        for (int j = 0; j < 3 && i < len; j++) {
+            buf = (buf << 8) | input[i++];
+            bytes++;
+        }
+        
+        // Add padding if needed
+        int pad = 3 - bytes;
+        buf <<= (pad * 8);
+        
         out += BASE64_CHARS[(buf >> 18) & 0x3F];
         out += BASE64_CHARS[(buf >> 12) & 0x3F];
-        out += (i > len + 1) ? '=' : BASE64_CHARS[(buf >> 6) & 0x3F];
-        out += (i > len) ? '=' : BASE64_CHARS[buf & 0x3F];
+        out += (pad >= 2) ? '=' : BASE64_CHARS[(buf >> 6) & 0x3F];
+        out += (pad >= 1) ? '=' : BASE64_CHARS[buf & 0x3F];
     }
     return out;
 }
 
 /** Base64-decode, then XOR to recover original string */
 String xorBase64Decode(String input) {
+    input.trim();  // Remove whitespace first
     uint8_t decoded[64];
     int decodedLen = base64Decode(input.c_str(), decoded, sizeof(decoded));
     
@@ -125,7 +136,9 @@ String xorBase64Encode(String input) {
     for (int i = 0; i < len; i++) {
         xored[i] = (uint8_t)(input[i] ^ XOR_KEY[i % 16]);
     }
-    return base64Encode(xored, len);
+    String encoded = base64Encode(xored, len);
+    encoded.trim();  // Remove any trailing whitespace
+    return encoded;
 }
 
 // ============================================================
@@ -159,14 +172,19 @@ void setup() {
     }
 
     // ── Bluetooth ────────────────────────────────────────────
-    esp_spp_register_callback(spp_callback);
-    delay(20);
-
+    // IMPORTANT: SerialBT.begin() registers its own internal SPP callback.
+    // Registering ours *before* begin() meant begin() immediately overwrote
+    // it, so spp_callback() (and therefore pendingMAC / clientMAC) never
+    // actually fired — this was why clientMAC was always empty and every
+    // connection looked like a first pair. register_callback() is the
+    // public API meant for adding a callback *alongside* the library's own,
+    // and it must be called AFTER begin().
     if (!SerialBT.begin("EVBatteryMonitor")) {
         Serial.println("ERROR: SerialBT.begin() failed");
     } else {
         Serial.println("Bluetooth ready: EVBatteryMonitor");
     }
+    SerialBT.register_callback(spp_callback);
 
     Serial.println("Waiting for connection...");
 }
@@ -298,14 +316,16 @@ void handleAuthLine(String line) {
         return;
     }
 
+    // The app encodes the token with the same XOR+Base64 scheme before
+    // sending it, so we decode it back to plain text here before comparing
+    // or storing it. The same scheme is also used to obfuscate the token
+    // at rest in NVS (see prefs.putString(KEY_TOKEN, ...) below).
     String received = line.substring(5);
     received.trim();
-    
-    // Decrypt the obfuscated token from Android
     String decrypted = xorBase64Decode(received);
-    
-    Serial.println("Encrypted token: [" + received + "]");
-    Serial.println("Decrypted token: [" + decrypted + "]");
+
+    Serial.println("Encoded token: [" + received + "]");
+    Serial.println("Decoded token: [" + decrypted + "]");
     Serial.println("isPaired: " + String(isPaired ? "true" : "false"));
     Serial.println("clientMAC: [" + clientMAC + "]");
     Serial.println("pairedMAC: [" + pairedMAC + "]");

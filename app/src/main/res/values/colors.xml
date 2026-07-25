@@ -1,24 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Primary colors -->
-    <color name="primary">#2196F3</color>
-    <color name="primary_dark">#1976D2</color>
-    <color name="primary_light">#BBDEFB</color>
+    <!-- Brand -->
+    <color name="brand_navy">#0F172A</color>
+    <color name="brand_navy_light">#16213D</color>
+    <color name="brand_teal">#0EA5E9</color>
+    <color name="brand_teal_dark">#0284C7</color>
 
-    <!-- Accent -->
-    <color name="accent">#FF4081</color>
+    <!-- Legacy aliases kept for compatibility -->
+    <color name="primary">#0EA5E9</color>
+    <color name="primary_dark">#0284C7</color>
+    <color name="primary_light">#BAE6FD</color>
+    <color name="accent">#0EA5E9</color>
 
     <!-- Status colors -->
-    <color name="status_green">#4CAF50</color>
-    <color name="status_red">#F44336</color>
-    <color name="status_orange">#FF9800</color>
+    <color name="status_green">#16A34A</color>
+    <color name="status_green_bg">#DCFCE7</color>
+    <color name="status_red">#DC2626</color>
+    <color name="status_red_bg">#FEE2E2</color>
+    <color name="status_orange">#F59E0B</color>
+    <color name="status_orange_bg">#FEF3C7</color>
     <color name="status_yellow">#FFC107</color>
 
-    <!-- Background -->
-    <color name="background">#F5F5F5</color>
+    <!-- Surfaces -->
+    <color name="background">#F6F7F9</color>
     <color name="card_background">#FFFFFF</color>
+    <color name="surface_border">#E2E5EA</color>
 
     <!-- Text -->
-    <color name="text_primary">#212121</color>
-    <color name="text_secondary">#757575</color>
+    <color name="text_primary">#111318</color>
+    <color name="text_secondary">#6B7280</color>
+    <color name="text_tertiary">#9CA3AF</color>
+    <color name="text_on_dark">#FFFFFF</color>
+    <color name="text_on_dark_secondary">#94A3B8</color>
+
+    <!-- Dark theme surfaces -->
+    <color name="background_dark">#0B1120</color>
+    <color name="card_background_dark">#141C2E</color>
+    <color name="card_background_dark_alt">#101827</color>
+    <color name="surface_border_dark">#22304A</color>
+    <color name="text_primary_dark">#F1F5F9</color>
+    <color name="text_secondary_dark">#8B98AF</color>
+    <color name="text_tertiary_dark">#5D6B85</color>
+
+    <!-- Dark theme status accents (soft = badge/pill background, bright = icon/text) -->
+    <color name="status_green_soft">#1F16A34A</color>
+    <color name="status_green_bright">#4ADE80</color>
+    <color name="status_red_soft">#26DC2626</color>
+    <color name="status_red_bright">#F87171</color>
+    <color name="status_amber_soft">#26F59E0B</color>
+    <color name="status_amber_bright">#FBBF24</color>
+    <color name="status_teal_soft">#1F0EA5E9</color>
+    <color name="status_teal_bright">#38BDF8</color>
 </resources>

@@ -6,64 +6,67 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#F6F7F9"
-    tools:context=".MainActivity">
+    android:background="@color/background_dark"
+    tools:context=".ui.main.MainActivity">
 
-    <!-- TOP BAR -->
-    <com.google.android.material.appbar.MaterialToolbar
-        android:id="@+id/toolbar"
+    <LinearLayout
+        android:id="@+id/toolbarRow"
         android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
-        android:background="#FFFFFF"
-        android:elevation="0dp"
-        app:title="EV Battery Monitor"
-        app:titleTextColor="#111318">
+        android:layout_height="56dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="18dp"
+        android:paddingEnd="6dp">
 
-        <LinearLayout
+        <ImageView
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:src="@drawable/ic_app_logo"
+            android:contentDescription="@null" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginStart="10dp"
+            android:text="@string/app_display_name"
+            android:textColor="@color/text_primary_dark"
+            android:textSize="16sp"
+            android:fontFamily="sans-serif-medium" />
+
+        <TextView
+            android:id="@+id/connectionStatusText"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="center_vertical|end"
-            android:layout_marginEnd="16dp"
-            android:orientation="horizontal"
-            android:gravity="center_vertical">
+            android:layout_marginEnd="4dp"
+            android:text="● Connected"
+            android:textColor="@color/status_green_bright"
+            android:textSize="12sp"
+            android:fontFamily="sans-serif-medium" />
 
-            <!-- AUTH STATUS -->
-            <TextView
-                android:id="@+id/authStatusText"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="● Connecting..."
-                android:textColor="#FF9800"
-                android:textSize="11sp"
-                android:fontFamily="sans-serif-medium"
-                android:layout_marginEnd="12dp" />
+        <ImageButton
+            android:id="@+id/btnDisconnect"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_icon_btn_ripple"
+            android:src="@drawable/ic_power"
+            android:contentDescription="@string/label_disconnect"
+            app:tint="@color/status_red_bright" />
 
-            <!-- CONNECTION STATUS -->
-            <TextView
-                android:id="@+id/connectionStatusText"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="● Connected"
-                android:textColor="#16A34A"
-                android:textSize="12sp"
-                android:fontFamily="sans-serif-medium" />
+    </LinearLayout>
 
-        </LinearLayout>
-
-    </com.google.android.material.appbar.MaterialToolbar>
-
-    <!-- Thin divider below toolbar -->
     <View
         android:layout_width="match_parent"
         android:layout_height="0.5dp"
-        android:background="#E2E5EA" />
+        android:background="@color/surface_border_dark" />
 
-    <!-- SCROLLABLE BODY -->
     <ScrollView
+        android:id="@+id/mainScroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
         android:fillViewport="true"
+        android:clipToPadding="false"
         android:overScrollMode="never">
 
         <LinearLayout
@@ -78,11 +81,11 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="9dp"
-                app:cardCornerRadius="14dp"
+                app:cardCornerRadius="16dp"
                 app:cardElevation="0dp"
-                app:strokeColor="#E2E5EA"
-                app:strokeWidth="0.5dp"
-                app:cardBackgroundColor="#FFFFFF">
+                app:strokeColor="@color/surface_border_dark"
+                app:strokeWidth="1dp"
+                app:cardBackgroundColor="@color/card_background_dark">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -90,6 +93,27 @@
                     android:orientation="horizontal"
                     android:padding="16dp"
                     android:gravity="center_vertical">
+
+                    <FrameLayout
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:layout_marginEnd="14dp">
+
+                        <View
+                            android:id="@+id/statusIconBadge"
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
+                            android:background="@drawable/bg_circle_solid" />
+
+                        <ImageView
+                            android:id="@+id/statusIcon"
+                            android:layout_width="20dp"
+                            android:layout_height="20dp"
+                            android:layout_gravity="center"
+                            android:src="@drawable/ic_shield_check"
+                            android:contentDescription="@null" />
+
+                    </FrameLayout>
 
                     <LinearLayout
                         android:layout_width="0dp"
@@ -103,7 +127,7 @@
                             android:text="SYSTEM STATUS"
                             android:textSize="11sp"
                             android:letterSpacing="0.08"
-                            android:textColor="#9CA3AF"
+                            android:textColor="@color/text_tertiary_dark"
                             android:fontFamily="sans-serif-medium" />
 
                         <TextView
@@ -112,8 +136,8 @@
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
                             android:text="Armed"
-                            android:textSize="22sp"
-                            android:textColor="#111318"
+                            android:textSize="19sp"
+                            android:textColor="@color/text_primary_dark"
                             android:fontFamily="sans-serif-medium" />
 
                     </LinearLayout>
@@ -125,8 +149,8 @@
                         android:text="Armed"
                         android:textSize="11sp"
                         android:fontFamily="sans-serif-medium"
-                        android:textColor="#15803D"
-                        android:background="@drawable/bg_pill_green"
+                        android:textColor="@color/status_green_bright"
+                        android:background="@drawable/bg_pill_green_dark"
                         android:paddingStart="10dp"
                         android:paddingEnd="10dp"
                         android:paddingTop="4dp"
@@ -137,23 +161,23 @@
 
             <!-- INDICATOR ROW: Battery + Compartment -->
             <LinearLayout
+                android:id="@+id/indicatorRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
                 android:layout_marginBottom="9dp">
 
-                <!-- Battery Card -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/batteryCard"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:layout_marginEnd="4.5dp"
-                    app:cardCornerRadius="14dp"
+                    app:cardCornerRadius="16dp"
                     app:cardElevation="0dp"
-                    app:strokeColor="#E2E5EA"
-                    app:strokeWidth="0.5dp"
-                    app:cardBackgroundColor="#FFFFFF">
+                    app:strokeColor="@color/surface_border_dark"
+                    app:strokeWidth="1dp"
+                    app:cardBackgroundColor="@color/card_background_dark">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -167,7 +191,7 @@
                             android:text="BATTERY"
                             android:textSize="11sp"
                             android:letterSpacing="0.08"
-                            android:textColor="#9CA3AF"
+                            android:textColor="@color/text_tertiary_dark"
                             android:fontFamily="sans-serif-medium" />
 
                         <LinearLayout
@@ -187,28 +211,27 @@
                                 android:id="@+id/batteryStatusText"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:layout_marginStart="7dp"
+                                android:layout_marginStart="8dp"
                                 android:text="Present"
                                 android:textSize="13sp"
-                                android:textColor="#111318"
+                                android:textColor="@color/text_primary_dark"
                                 android:fontFamily="sans-serif-medium" />
 
                         </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
-                <!-- Compartment Card -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/compartmentCard"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:layout_marginStart="4.5dp"
-                    app:cardCornerRadius="14dp"
+                    app:cardCornerRadius="16dp"
                     app:cardElevation="0dp"
-                    app:strokeColor="#E2E5EA"
-                    app:strokeWidth="0.5dp"
-                    app:cardBackgroundColor="#FFFFFF">
+                    app:strokeColor="@color/surface_border_dark"
+                    app:strokeWidth="1dp"
+                    app:cardBackgroundColor="@color/card_background_dark">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -222,7 +245,7 @@
                             android:text="COMPARTMENT"
                             android:textSize="11sp"
                             android:letterSpacing="0.08"
-                            android:textColor="#9CA3AF"
+                            android:textColor="@color/text_tertiary_dark"
                             android:fontFamily="sans-serif-medium" />
 
                         <LinearLayout
@@ -242,10 +265,10 @@
                                 android:id="@+id/compartmentStatusText"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:layout_marginStart="7dp"
+                                android:layout_marginStart="8dp"
                                 android:text="Closed"
                                 android:textSize="13sp"
-                                android:textColor="#111318"
+                                android:textColor="@color/text_primary_dark"
                                 android:fontFamily="sans-serif-medium" />
 
                         </LinearLayout>
@@ -260,11 +283,11 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="9dp"
-                app:cardCornerRadius="14dp"
+                app:cardCornerRadius="16dp"
                 app:cardElevation="0dp"
-                app:strokeColor="#E2E5EA"
-                app:strokeWidth="0.5dp"
-                app:cardBackgroundColor="#FFFFFF">
+                app:strokeColor="@color/surface_border_dark"
+                app:strokeWidth="1dp"
+                app:cardBackgroundColor="@color/card_background_dark">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -278,7 +301,7 @@
                         android:text="DISTANCE"
                         android:textSize="11sp"
                         android:letterSpacing="0.08"
-                        android:textColor="#9CA3AF"
+                        android:textColor="@color/text_tertiary_dark"
                         android:fontFamily="sans-serif-medium" />
 
                     <TextView
@@ -287,8 +310,8 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:text="25.0 cm"
-                        android:textSize="34sp"
-                        android:textColor="#111318"
+                        android:textSize="32sp"
+                        android:textColor="@color/text_primary_dark"
                         android:fontFamily="sans-serif-medium"
                         android:letterSpacing="-0.02" />
 
@@ -296,12 +319,12 @@
                         android:id="@+id/distanceBar"
                         style="?android:attr/progressBarStyleHorizontal"
                         android:layout_width="match_parent"
-                        android:layout_height="4dp"
-                        android:layout_marginTop="10dp"
+                        android:layout_height="5dp"
+                        android:layout_marginTop="12dp"
                         android:progress="50"
                         android:max="100"
-                        android:progressDrawable="@drawable/progress_bar_blue"
-                        android:background="@drawable/progress_bg" />
+                        android:progressDrawable="@drawable/progress_bar_dark"
+                        android:background="@drawable/progress_bg_dark" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -315,30 +338,30 @@
                             android:layout_weight="1"
                             android:text="0 cm"
                             android:textSize="11sp"
-                            android:textColor="#9CA3AF" />
+                            android:textColor="@color/text_tertiary_dark" />
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="50 cm"
                             android:textSize="11sp"
-                            android:textColor="#9CA3AF" />
+                            android:textColor="@color/text_tertiary_dark" />
 
                     </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- LOG CARD -->
+            <!-- ACTIVITY LOG CARD -->
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/logCard"
                 android:layout_width="match_parent"
-                android:layout_height="180dp"
+                android:layout_height="170dp"
                 android:layout_marginBottom="9dp"
-                app:cardCornerRadius="14dp"
+                app:cardCornerRadius="16dp"
                 app:cardElevation="0dp"
-                app:strokeColor="#E2E5EA"
-                app:strokeWidth="0.5dp"
-                app:cardBackgroundColor="#FFFFFF">
+                app:strokeColor="@color/surface_border_dark"
+                app:strokeWidth="1dp"
+                app:cardBackgroundColor="@color/card_background_dark">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -357,20 +380,20 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="SYSTEM LOG"
+                            android:text="@string/label_activity_log"
                             android:textSize="11sp"
                             android:letterSpacing="0.08"
-                            android:textColor="#9CA3AF"
+                            android:textColor="@color/text_tertiary_dark"
                             android:fontFamily="sans-serif-medium" />
 
                         <TextView
                             android:id="@+id/btnClearLog"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Clear"
+                            android:text="@string/label_clear"
                             android:textSize="11sp"
-                            android:textColor="#9CA3AF"
-                            android:background="@drawable/bg_clear_btn"
+                            android:textColor="@color/text_tertiary_dark"
+                            android:background="@drawable/bg_clear_btn_dark"
                             android:paddingStart="8dp"
                             android:paddingEnd="8dp"
                             android:paddingTop="2dp"
@@ -389,8 +412,8 @@
                             android:id="@+id/logText"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="System started..."
-                            android:textColor="#16A34A"
+                            android:text="Dashboard loaded"
+                            android:textColor="@color/status_green_bright"
                             android:textSize="11sp"
                             android:lineSpacingMultiplier="1.8"
                             android:fontFamily="monospace" />
@@ -401,6 +424,7 @@
 
             <!-- ACTION BUTTONS -->
             <LinearLayout
+                android:id="@+id/actionButtonsRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal">
@@ -414,13 +438,12 @@
                     android:text="Maintenance"
                     android:textAllCaps="false"
                     android:textSize="14sp"
-                    android:textColor="#92400E"
+                    android:textColor="@color/status_amber_bright"
                     app:cornerRadius="12dp"
-                    app:backgroundTint="#FEF3C7"
-                    app:strokeColor="#FDE68A"
-                    app:strokeWidth="0.5dp"
+                    app:backgroundTint="@color/status_amber_soft"
+                    app:strokeWidth="0dp"
                     app:icon="@drawable/ic_tool"
-                    app:iconTint="#92400E"
+                    app:iconTint="@color/status_amber_bright"
                     app:iconSize="16dp"
                     app:iconPadding="6dp"
                     app:elevation="0dp" />
@@ -434,17 +457,22 @@
                     android:text="Armed"
                     android:textAllCaps="false"
                     android:textSize="14sp"
-                    android:textColor="#FFFFFF"
+                    android:textColor="@color/text_on_dark"
                     app:cornerRadius="12dp"
-                    app:backgroundTint="#16A34A"
+                    app:backgroundTint="@color/brand_teal"
                     app:strokeWidth="0dp"
                     app:icon="@drawable/ic_shield_check"
-                    app:iconTint="#FFFFFF"
+                    app:iconTint="@color/text_on_dark"
                     app:iconSize="16dp"
                     app:iconPadding="6dp"
                     app:elevation="0dp" />
 
             </LinearLayout>
+
+            <View
+                android:id="@+id/mainBottomSpacer"
+                android:layout_width="match_parent"
+                android:layout_height="4dp" />
 
         </LinearLayout>
     </ScrollView>

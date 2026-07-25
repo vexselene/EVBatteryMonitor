@@ -3,22 +3,16 @@ package com.vex.evbatterymonitor.data.model;
 import com.google.gson.annotations.SerializedName;
 
 public class DeviceStatus {
-    @SerializedName("battery")
-    private boolean batteryPresent;
-
-    @SerializedName("compartment")
-    private boolean compartmentClosed;
-
-    @SerializedName("alarm")
-    private boolean alarmActive;
-
-    @SerializedName("distance")
-    private float distanceCm;
-
-    @SerializedName("mode")
+    // The ESP32 firmware sends {"battery":.., "compartment":.., "alarm":.., "distance":.., "mode":..}
+    // — these annotations map the wire keys to the Java field names below. Without them Gson
+    // silently leaves unmatched fields at their default-constructor values, which is why the
+    // dashboard looked frozen: it kept re-rendering the same defaults on every update.
+    @SerializedName("battery")     private boolean batteryPresent;
+    @SerializedName("compartment") private boolean compartmentClosed;
+    @SerializedName("alarm")       private boolean alarmActive;
+    @SerializedName("distance")    private float   distanceCm;
     private String mode;
-
-    private long timestamp;
+    private long   timestamp;
 
     public DeviceStatus() {
         this.batteryPresent = true;
@@ -29,7 +23,6 @@ public class DeviceStatus {
         this.timestamp = System.currentTimeMillis();
     }
 
-    // getters and setters unchanged...
     public boolean isBatteryPresent() { return batteryPresent; }
     public boolean isCompartmentClosed() { return compartmentClosed; }
     public boolean isAlarmActive() { return alarmActive; }
