@@ -5,38 +5,44 @@
 #include "esp_bt_main.h"
 #include "esp_system.h"
 
-// ─── Prototypes ─────────────────────────────────────────────
-void     handleAuthLine(String line);
-void     handleCommand(String command);
-void     sendSensorData();
-void     resetPairing();
-String   xorBase64Decode(String input);
-String   xorBase64Encode(String input);
-extern "C" void spp_callback(esp_spp_cb_event_t event, esp_spp_cb_param_t *param);
+// ============================================================
+// BLYNK INCLUDES (REMOVED FOR APP VERSION TO SAVE SPACE)
+// ============================================================
+// Blynk, WiFi, and related libraries are NOT included here
+// This version is optimized for size and only supports Bluetooth
 
-// ─── Hardware ───────────────────────────────────────────────
-#define RESET_PIN   0
-#define LED_PIN     2
+// ============================================================
+// PIN DEFINITIONS
+// ============================================================
+#define TRIG_PIN        32
+#define ECHO_PIN        33
+#define BUZZER_PIN      25
+#define ALARM_LED_PIN   26
+#define BT_STATUS_LED   2
+#define TAMPER_PIN      13
+#define BATTERY_PIN     14
+// RFID pins are commented out to save space
+// #define RFID_RST    5
+// #define RFID_SS     4
+#define RESET_PIN       0
 
-// ─── Security ───────────────────────────────────────────────
-// Same 16-byte key as Android. NOT high security, just obfuscation.
-const uint8_t XOR_KEY[16] = {0x42, 0x13, 0xA7, 0x9F, 0xE2, 0x88, 0x31, 0x5C,
-                             0x77, 0xDD, 0x04, 0xB6, 0x1A, 0x3E, 0xF0, 0x69};
-
-// ─── Storage ────────────────────────────────────────────────
+// ============================================================
+// BLUETOOTH AUTH CODE
+// ============================================================
 BluetoothSerial SerialBT;
-Preferences     prefs;
+Preferences prefs;
 
 const char* NS          = "secure";
 const char* KEY_MAC     = "pairedMAC";
 const char* KEY_TOKEN   = "authToken";
 
-// ─── Persistent state ──────────────────────────────────────
-String  pairedMAC  = "";
-String  authToken  = "";      // raw 32-char hex token, decrypted in memory
-bool    isPaired   = false;
+const uint8_t XOR_KEY[16] = {0x42, 0x13, 0xA7, 0x9F, 0xE2, 0x88, 0x31, 0x5C,
+                             0x77, 0xDD, 0x04, 0xB6, 0x1A, 0x3E, 0xF0, 0x69};
 
-// ─── Per-connection state ─────────────────────────────────
+String pairedMAC  = "";
+String authToken  = "";
+bool   isPaired   = false;
+
 volatile bool   sppConnectFlag    = false;
 volatile bool   sppDisconnectFlag = false;
 char            pendingMAC[18]    = {0};
@@ -51,7 +57,39 @@ bool            authTimedOut    = false;
 const int             MAX_AUTH_ATTEMPTS = 5;
 const unsigned long   AUTH_TIMEOUT_MS   = 15000;
 
-// ─── Sensor simulation ──────────────────────────────────────
+// ============================================================
+// SHARED SYSTEM STATE
+// ============================================================
+enum SystemState {
+  ARMED,
+  GRACE_PERIOD,
+  MAINTENANCE,
+  ALARM
+};
+
+SystemState state = ARMED;
+String stateString = "ARMED";
+
+unsigned long stateTimerStart = 0UL;
+const unsigned long MAINTENANCE_MS = 600000UL;
+const unsigned long GRACE_MS       = 10000UL;
+
+unsigned long lastBlinkToggle = 0UL;
+const unsigned long BLINK_INTERVAL_ARMED = 0UL;
+const unsigned long BLINK_INTERVAL_GRACE = 500UL;
+const unsigned long BLINK_INTERVAL_ALARM = 200UL;
+
+unsigned long lastToneToggle = 0UL;
+bool alarmToneActive = false;
+bool ledState = LOW;
+
+unsigned long lastTamperChange = 0UL;
+const unsigned long TAMPER_DEBOUNCE_MS = 50UL;
+bool tamperStableState = HIGH;
+bool tamperLastRead = HIGH;
+
+bool alarmLatch = false;
+
 float  dist          = 25.0f;
 bool   battPresent   = true;
 bool   compartClosed = true;
@@ -59,9 +97,24 @@ bool   alarmActive   = false;
 String mode          = "ARMED";
 
 // ============================================================
+// FUNCTION PROTOTYPES
+// ============================================================
+void handleAuthLine(String line);
+void handleCommand(String command);
+void sendSensorData();
+void resetPairing();
+String xorBase64Decode(String input);
+String xorBase64Encode(String input);
+extern "C" void spp_callback(esp_spp_cb_event_t event, esp_spp_cb_param_t *param);
+
+float getDistance();
+bool readTamperDebounced();
+bool elapsed(unsigned long start, unsigned long duration);
+void runStateMachine(bool lidClosed, bool batteryPresent, bool batteryDetected);
+
+// ============================================================
 // BASE64 + XOR HELPERS
 // ============================================================
-
 static const char BASE64_CHARS[] = 
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -97,13 +150,11 @@ String base64Encode(const uint8_t* input, int len) {
         uint32_t buf = 0;
         int bytes = 0;
         
-        // Read up to 3 bytes
         for (int j = 0; j < 3 && i < len; j++) {
             buf = (buf << 8) | input[i++];
             bytes++;
         }
         
-        // Add padding if needed
         int pad = 3 - bytes;
         buf <<= (pad * 8);
         
@@ -115,9 +166,8 @@ String base64Encode(const uint8_t* input, int len) {
     return out;
 }
 
-/** Base64-decode, then XOR to recover original string */
 String xorBase64Decode(String input) {
-    input.trim();  // Remove whitespace first
+    input.trim();
     uint8_t decoded[64];
     int decodedLen = base64Decode(input.c_str(), decoded, sizeof(decoded));
     
@@ -129,7 +179,6 @@ String xorBase64Decode(String input) {
     return out;
 }
 
-/** XOR the bytes, then Base64-encode for safe storage/transmission */
 String xorBase64Encode(String input) {
     int len = input.length();
     uint8_t xored[64];
@@ -137,175 +186,201 @@ String xorBase64Encode(String input) {
         xored[i] = (uint8_t)(input[i] ^ XOR_KEY[i % 16]);
     }
     String encoded = base64Encode(xored, len);
-    encoded.trim();  // Remove any trailing whitespace
+    encoded.trim();
     return encoded;
 }
 
 // ============================================================
-// SETUP
+// SENSOR FUNCTIONS
 // ============================================================
-void setup() {
-    Serial.begin(115200);
-    delay(100);
-    Serial.println("\n=== EV Battery Monitor ===");
+float getDistance() {
+    const unsigned long PULSE_TIMEOUT_US = 30000UL;
+    digitalWrite(TRIG_PIN, LOW);
+    delayMicroseconds(2);
+    digitalWrite(TRIG_PIN, HIGH);
+    delayMicroseconds(10);
+    digitalWrite(TRIG_PIN, LOW);
 
-    pinMode(RESET_PIN, INPUT_PULLUP);
-    pinMode(LED_PIN,   OUTPUT);
-    digitalWrite(LED_PIN, LOW);
+    long duration = pulseIn(ECHO_PIN, HIGH, PULSE_TIMEOUT_US);
+    if (duration <= 0) return -1.0f;
+    return (duration * 0.034f) / 2.0f;
+}
 
-    // ── Load NVS ────────────────────────────────────────────
-    prefs.begin(NS, true);
-    pairedMAC = prefs.getString(KEY_MAC,   "");
-    String encryptedToken = prefs.getString(KEY_TOKEN, "");
-    prefs.end();
-
-    if (encryptedToken != "") {
-        authToken = xorBase64Decode(encryptedToken);
+bool readTamperDebounced() {
+    bool raw = digitalRead(TAMPER_PIN);
+    if (raw != tamperLastRead) {
+        lastTamperChange = millis();
+        tamperLastRead = raw;
     }
-
-    if (pairedMAC != "" && authToken != "") {
-        isPaired = true;
-        Serial.println("Paired MAC loaded: " + pairedMAC);
-        Serial.println("Token loaded from NVS.");
-    } else {
-        Serial.println("No paired MAC — first connection will pair.");
+    if (millis() - lastTamperChange >= TAMPER_DEBOUNCE_MS) {
+        tamperStableState = raw;
     }
+    return tamperStableState;
+}
 
-    // ── Bluetooth ────────────────────────────────────────────
-    // IMPORTANT: SerialBT.begin() registers its own internal SPP callback.
-    // Registering ours *before* begin() meant begin() immediately overwrote
-    // it, so spp_callback() (and therefore pendingMAC / clientMAC) never
-    // actually fired — this was why clientMAC was always empty and every
-    // connection looked like a first pair. register_callback() is the
-    // public API meant for adding a callback *alongside* the library's own,
-    // and it must be called AFTER begin().
-    if (!SerialBT.begin("EVBatteryMonitor")) {
-        Serial.println("ERROR: SerialBT.begin() failed");
-    } else {
-        Serial.println("Bluetooth ready: EVBatteryMonitor");
-    }
-    SerialBT.register_callback(spp_callback);
-
-    Serial.println("Waiting for connection...");
+bool elapsed(unsigned long start, unsigned long duration) {
+    return (millis() - start) >= duration;
 }
 
 // ============================================================
-// MAIN LOOP
+// RFID FUNCTIONS (REMOVED TO SAVE SPACE)
 // ============================================================
-void loop() {
-    // ── Process SPP callback flags ───────────────────────────
-    if (sppConnectFlag) {
-        sppConnectFlag = false;
-        clientMAC = String(pendingMAC);
-        sppOpened = true;
-        isAuthenticated = false;
-        authAttempts = 0;
-        authTimedOut = false;
-        connectedAt = millis();
-        Serial.println("SPP OPEN: " + clientMAC);
-    }
+// RFID and terminal functions are removed in this version
+// If you need RFID, use the Blynk version instead
 
-    if (sppDisconnectFlag) {
-        sppDisconnectFlag = false;
-        Serial.println("SPP CLOSE: " + clientMAC);
-        clientMAC = "";
-        sppOpened = false;
-        isAuthenticated = false;
-        authAttempts = 0;
-        authTimedOut = false;
-    }
+// ============================================================
+// STATE MACHINE
+// ============================================================
+void runStateMachine(bool lidClosed, bool batteryPresent, bool batteryDetected) {
+    switch (state) {
 
-    // ── Reset button ─────────────────────────────────────────
-    if (digitalRead(RESET_PIN) == LOW) {
-        unsigned long held = millis();
-        Serial.println("Reset button held — release within 3 s to cancel...");
-        while (digitalRead(RESET_PIN) == LOW) {
-            if (millis() - held > 3000) {
-                resetPairing();
-                while (digitalRead(RESET_PIN) == LOW) delay(10);
-                return;
+        case ARMED:
+            if (ledState != LOW) {
+                ledState = LOW;
+                digitalWrite(ALARM_LED_PIN, LOW);
             }
-            delay(50);
-        }
-        Serial.println("Reset cancelled.");
-    }
 
-    // ── No client ────────────────────────────────────────────
-    if (!SerialBT.hasClient()) {
-        if (isAuthenticated || sppOpened) {
-            isAuthenticated = false;
-            authAttempts = 0;
-            authTimedOut = false;
-            sppOpened = false;
-            Serial.println("Client gone — state cleared.");
-        }
-        
-        static unsigned long lastBlink = 0;
-        if (millis() - lastBlink > 800) {
-            lastBlink = millis();
-            digitalWrite(LED_PIN, !digitalRead(LED_PIN));
-        }
-        delay(50);
-        return;
-    }
+            if (!lidClosed) {
+                Serial.println(">> TAMPER: Lid opened!");
+                state = GRACE_PERIOD;
+                stateString = "GRACE";
+                stateTimerStart = millis();
+            }
+            break;
 
-    // ── Client connected ─────────────────────────────────────
-    digitalWrite(LED_PIN, HIGH);
+        case GRACE_PERIOD:
+            if (millis() - lastBlinkToggle >= BLINK_INTERVAL_GRACE) {
+                lastBlinkToggle = millis();
+                ledState = !ledState;
+                digitalWrite(ALARM_LED_PIN, ledState ? HIGH : LOW);
+            }
 
-    // ── Auth timeout check ───────────────────────────────────
-    if (!isAuthenticated && !authTimedOut && sppOpened) {
-        if (millis() - connectedAt > AUTH_TIMEOUT_MS) {
-            Serial.println("Auth timeout — disconnecting.");
-            authTimedOut = true;
-            SerialBT.println("AUTH_LOCKOUT");
-            delay(200);
-            SerialBT.disconnect();
-            return;
-        }
-    }
+            if (lidClosed) {
+                Serial.println(">> Lid closed - Grace cancelled");
+                state = ARMED;
+                stateString = "ARMED";
+                digitalWrite(ALARM_LED_PIN, LOW);
+                ledState = LOW;
+                break;
+            }
 
-    // ── Read incoming line ───────────────────────────────────
-    if (SerialBT.available()) {
-        String line = SerialBT.readStringUntil('\n');
-        line.trim();
-        if (line.length() == 0) { delay(5); return; }
+            if (elapsed(stateTimerStart, GRACE_MS)) {
+                if (!batteryPresent || !batteryDetected) {
+                    Serial.println(">> ALARM: Battery removed!");
+                    state = ALARM;
+                    stateString = "ALARM";
+                    alarmLatch = true;
+                    lastBlinkToggle = millis();
+                    lastToneToggle = millis();
+                    alarmToneActive = false;
+                } else {
+                    Serial.println(">> Battery present - Resuming ARMED");
+                    state = ARMED;
+                    stateString = "ARMED";
+                    digitalWrite(ALARM_LED_PIN, LOW);
+                    ledState = LOW;
+                }
+            }
+            break;
 
-        Serial.println("RX: " + line);
+        case MAINTENANCE:
+            digitalWrite(BUZZER_PIN, LOW);
+            digitalWrite(ALARM_LED_PIN, LOW);
+            ledState = LOW;
 
-        if (!isAuthenticated) {
-            if (line.startsWith("AUTH ")) {
-                handleAuthLine(line);
+            if (elapsed(stateTimerStart, MAINTENANCE_MS)) {
+                Serial.println(">> Maintenance expired - ARMED");
+                state = ARMED;
+                stateString = "ARMED";
+            }
+            break;
+
+        case ALARM:
+            if (millis() - lastBlinkToggle >= BLINK_INTERVAL_ALARM) {
+                lastBlinkToggle = millis();
+                ledState = !ledState;
+                digitalWrite(ALARM_LED_PIN, ledState ? HIGH : LOW);
+            }
+
+            if (!alarmToneActive) {
+                tone(BUZZER_PIN, 4000);
+                alarmToneActive = true;
+                lastToneToggle = millis();
             } else {
-                Serial.println("Ignored pre-auth non-AUTH line.");
+                if (millis() - lastToneToggle >= 150UL) {
+                    lastToneToggle = millis();
+                    static bool high = true;
+                    high = !high;
+                    if (high) tone(BUZZER_PIN, 4000);
+                    else tone(BUZZER_PIN, 3000);
+                }
             }
-        } else {
-            handleCommand(line);
-        }
+            break;
     }
-
-    // ── Periodic sensor data ─────────────────────────────────
-    if (isAuthenticated) {
-        static unsigned long lastSend = 0;
-        if (millis() - lastSend > 2000) {
-            lastSend = millis();
-            sendSensorData();
-
-            dist += 0.5f;
-            if (dist > 40.0f) dist = 20.0f;
-
-            static int tick = 0;
-            tick++;
-            if (tick % 5 == 0) battPresent   = !battPresent;
-            if (tick % 7 == 0) compartClosed  = !compartClosed;
-        }
-    }
-
-    delay(10);
 }
 
 // ============================================================
-// AUTH HANDLER
+// BLUETOOTH / AUTH FUNCTIONS
 // ============================================================
+void sendSensorData() {
+    String json = "{";
+    json += "\"battery\":"    + String(battPresent   ? "true" : "false") + ",";
+    json += "\"compartment\":" + String(compartClosed ? "true" : "false") + ",";
+    json += "\"alarm\":"      + String(alarmActive   ? "true" : "false") + ",";
+    json += "\"distance\":"   + String(dist, 1)                           + ",";
+    json += "\"mode\":\""     + mode + "\"";
+    json += "}";
+
+    SerialBT.println(json);
+    Serial.println("TX: " + json);
+}
+
+void handleCommand(String cmd) {
+    Serial.println("CMD: " + cmd);
+
+    if (cmd.equals("GET_STATUS")) {
+        sendSensorData();
+    } else if (cmd.equals("ARMED")) {
+        mode = "ARMED";
+        alarmActive = false;
+        battPresent = true;
+        compartClosed = true;
+        dist = 25.0f;
+        state = ARMED;
+        stateString = "ARMED";
+        Serial.println("Mode → ARMED");
+        sendSensorData();
+    } else if (cmd.equals("MAINTENANCE")) {
+        mode = "MAINTENANCE";
+        alarmActive = false;
+        state = MAINTENANCE;
+        stateString = "MAINTENANCE";
+        stateTimerStart = millis();
+        Serial.println("Mode → MAINTENANCE");
+        sendSensorData();
+    } else if (cmd.equals("TRIGGER_ALARM")) {
+        alarmActive = true;
+        mode = "ALARM";
+        state = ALARM;
+        stateString = "ALARM";
+        Serial.println("ALARM triggered");
+        sendSensorData();
+    } else if (cmd.equals("RESET")) {
+        mode = "ARMED";
+        alarmActive = false;
+        battPresent = true;
+        compartClosed = true;
+        dist = 25.0f;
+        state = ARMED;
+        stateString = "ARMED";
+        Serial.println("System reset");
+        sendSensorData();
+    } else {
+        Serial.println("Unknown command: " + cmd);
+        SerialBT.println("{\"error\":\"unknown_command\"}");
+    }
+}
+
 void handleAuthLine(String line) {
     Serial.println("=== AUTH DEBUG ===");
     Serial.println("Raw RX line: [" + line + "]");
@@ -316,10 +391,6 @@ void handleAuthLine(String line) {
         return;
     }
 
-    // The app encodes the token with the same XOR+Base64 scheme before
-    // sending it, so we decode it back to plain text here before comparing
-    // or storing it. The same scheme is also used to obfuscate the token
-    // at rest in NVS (see prefs.putString(KEY_TOKEN, ...) below).
     String received = line.substring(5);
     received.trim();
     String decrypted = xorBase64Decode(received);
@@ -330,7 +401,6 @@ void handleAuthLine(String line) {
     Serial.println("clientMAC: [" + clientMAC + "]");
     Serial.println("pairedMAC: [" + pairedMAC + "]");
 
-    // ── First pair: NVS is empty ─────────────────────────────
     if (!isPaired || authToken.equals("")) {
         Serial.println("PATH: First pair");
         authToken = decrypted;
@@ -342,7 +412,6 @@ void handleAuthLine(String line) {
         prefs.end();
 
         isPaired = true;
-
         Serial.println("Saved token (encrypted) and MAC: " + pairedMAC);
 
         isAuthenticated = true;
@@ -353,7 +422,6 @@ void handleAuthLine(String line) {
         return;
     }
 
-    // ── MAC check: reject unknown devices ────────────────────
     if (isPaired && !clientMAC.equals("") && !clientMAC.equals(pairedMAC)) {
         Serial.println("REJECT: MAC mismatch");
         Serial.println("Expected: " + pairedMAC + ", Got: " + clientMAC);
@@ -363,7 +431,6 @@ void handleAuthLine(String line) {
         return;
     }
 
-    // ── Token check ──────────────────────────────────────────
     if (decrypted.equals(authToken)) {
         Serial.println("PATH: Token match");
         isAuthenticated = true;
@@ -389,65 +456,6 @@ void handleAuthLine(String line) {
     }
 }
 
-// ============================================================
-// COMMAND HANDLER
-// ============================================================
-void handleCommand(String cmd) {
-    Serial.println("CMD: " + cmd);
-
-    if (cmd.equals("GET_STATUS")) {
-        sendSensorData();
-    } else if (cmd.equals("ARMED")) {
-        mode = "ARMED";
-        alarmActive = false;
-        battPresent = true;
-        compartClosed = true;
-        dist = 25.0f;
-        Serial.println("Mode → ARMED");
-        sendSensorData();
-    } else if (cmd.equals("MAINTENANCE")) {
-        mode = "MAINTENANCE";
-        alarmActive = false;
-        Serial.println("Mode → MAINTENANCE");
-        sendSensorData();
-    } else if (cmd.equals("TRIGGER_ALARM")) {
-        alarmActive = true;
-        mode = "ALARM";
-        Serial.println("ALARM triggered");
-        sendSensorData();
-    } else if (cmd.equals("RESET")) {
-        mode = "ARMED";
-        alarmActive = false;
-        battPresent = true;
-        compartClosed = true;
-        dist = 25.0f;
-        Serial.println("System reset");
-        sendSensorData();
-    } else {
-        Serial.println("Unknown command: " + cmd);
-        SerialBT.println("{\"error\":\"unknown_command\"}");
-    }
-}
-
-// ============================================================
-// SENSOR DATA
-// ============================================================
-void sendSensorData() {
-    String json = "{";
-    json += "\"battery\":"    + String(battPresent   ? "true" : "false") + ",";
-    json += "\"compartment\":" + String(compartClosed ? "true" : "false") + ",";
-    json += "\"alarm\":"      + String(alarmActive   ? "true" : "false") + ",";
-    json += "\"distance\":"   + String(dist, 1)                           + ",";
-    json += "\"mode\":\""     + mode + "\"";
-    json += "}";
-
-    SerialBT.println(json);
-    Serial.println("TX: " + json);
-}
-
-// ============================================================
-// RESET PAIRING
-// ============================================================
 void resetPairing() {
     Serial.println("=== PAIRING RESET ===");
 
@@ -466,16 +474,13 @@ void resetPairing() {
     sppOpened       = false;
 
     for (int i = 0; i < 3; i++) {
-        digitalWrite(LED_PIN, HIGH); delay(150);
-        digitalWrite(LED_PIN, LOW);  delay(150);
+        digitalWrite(BT_STATUS_LED, HIGH); delay(150);
+        digitalWrite(BT_STATUS_LED, LOW);  delay(150);
     }
 
     Serial.println("Reset done. Waiting for first pair.");
 }
 
-// ============================================================
-// SPP CALLBACK
-// ============================================================
 extern "C" void spp_callback(esp_spp_cb_event_t event, esp_spp_cb_param_t *param) {
     switch (event) {
         case ESP_SPP_SRV_OPEN_EVT:
@@ -496,4 +501,222 @@ extern "C" void spp_callback(esp_spp_cb_event_t event, esp_spp_cb_param_t *param
         default:
             break;
     }
+}
+
+// ============================================================
+// SETUP
+// ============================================================
+void setup() {
+    Serial.begin(115200);
+    delay(100);
+    Serial.println("\n=== EV Battery Monitor ===");
+
+    pinMode(RESET_PIN, INPUT_PULLUP);
+    pinMode(BT_STATUS_LED, OUTPUT);
+    pinMode(TRIG_PIN, OUTPUT);
+    pinMode(ECHO_PIN, INPUT);
+    pinMode(BUZZER_PIN, OUTPUT);
+    pinMode(ALARM_LED_PIN, OUTPUT);
+    pinMode(TAMPER_PIN, INPUT_PULLUP);
+    pinMode(BATTERY_PIN, INPUT_PULLUP);
+    digitalWrite(BUZZER_PIN, LOW);
+    digitalWrite(ALARM_LED_PIN, LOW);
+    digitalWrite(BT_STATUS_LED, LOW);
+
+    // RFID and SPI are removed to save space
+    // SPI.begin();
+    // rfid.PCD_Init();
+
+    prefs.begin(NS, true);
+    pairedMAC = prefs.getString(KEY_MAC, "");
+    String encryptedToken = prefs.getString(KEY_TOKEN, "");
+    prefs.end();
+
+    if (encryptedToken != "") {
+        authToken = xorBase64Decode(encryptedToken);
+    }
+
+    if (pairedMAC != "" && authToken != "") {
+        isPaired = true;
+        Serial.println("Paired MAC loaded: " + pairedMAC);
+        Serial.println("Token loaded from NVS.");
+    } else {
+        Serial.println("No paired MAC — first connection will pair.");
+    }
+
+    if (!SerialBT.begin("EVBatteryMonitor")) {
+        Serial.println("ERROR: SerialBT.begin() failed");
+    } else {
+        Serial.println("Bluetooth ready: EVBatteryMonitor");
+    }
+    SerialBT.register_callback(spp_callback);
+
+    // WiFi and Blynk are removed to save space
+    Serial.println("Waiting for connection...");
+}
+
+// ============================================================
+// MAIN LOOP
+// ============================================================
+void loop() {
+    if (sppConnectFlag) {
+        sppConnectFlag = false;
+        clientMAC = String(pendingMAC);
+        sppOpened = true;
+        isAuthenticated = false;
+        authAttempts = 0;
+        authTimedOut = false;
+        connectedAt = millis();
+        Serial.println("SPP OPEN: " + clientMAC);
+    }
+
+    if (sppDisconnectFlag) {
+        sppDisconnectFlag = false;
+        Serial.println("SPP CLOSE: " + clientMAC);
+        clientMAC = "";
+        sppOpened = false;
+        isAuthenticated = false;
+        authAttempts = 0;
+        authTimedOut = false;
+    }
+
+    if (digitalRead(RESET_PIN) == LOW) {
+        unsigned long held = millis();
+        Serial.println("Reset button held — release within 3 s to cancel...");
+        while (digitalRead(RESET_PIN) == LOW) {
+            if (millis() - held > 3000) {
+                resetPairing();
+                while (digitalRead(RESET_PIN) == LOW) delay(10);
+                return;
+            }
+            delay(50);
+        }
+        Serial.println("Reset cancelled.");
+    }
+
+    if (!SerialBT.hasClient()) {
+        if (isAuthenticated || sppOpened) {
+            isAuthenticated = false;
+            authAttempts = 0;
+            authTimedOut = false;
+            sppOpened = false;
+            Serial.println("Client gone — state cleared.");
+        }
+
+        static unsigned long lastBlink = 0;
+        if (millis() - lastBlink > 800) {
+            lastBlink = millis();
+            digitalWrite(BT_STATUS_LED, !digitalRead(BT_STATUS_LED));
+        }
+    }
+
+    if (SerialBT.hasClient()) {
+        digitalWrite(BT_STATUS_LED, HIGH);
+
+        if (!isAuthenticated && !authTimedOut && sppOpened) {
+            if (millis() - connectedAt > AUTH_TIMEOUT_MS) {
+                Serial.println("Auth timeout — disconnecting.");
+                authTimedOut = true;
+                SerialBT.println("AUTH_LOCKOUT");
+                delay(200);
+                SerialBT.disconnect();
+                return;
+            }
+        }
+
+        if (SerialBT.available()) {
+            String line = SerialBT.readStringUntil('\n');
+            line.trim();
+            if (line.length() == 0) { delay(5); return; }
+
+            Serial.println("RX: " + line);
+
+            if (!isAuthenticated) {
+                if (line.startsWith("AUTH ")) {
+                    handleAuthLine(line);
+                } else {
+                    Serial.println("Ignored pre-auth non-AUTH line.");
+                }
+            } else {
+                handleCommand(line);
+            }
+        }
+
+        // ============================================================
+        // SEND DATA EVERY 2 SECONDS
+        // ============================================================
+        if (isAuthenticated) {
+            static unsigned long lastSend = 0;
+            if (millis() - lastSend > 2000) {
+                lastSend = millis();
+
+                // ============================================================
+                // SIMULATION MODE (ACTIVE BY DEFAULT) START
+                // ============================================================
+                // This generates fake data for testing the app.
+                // Values change automatically every 2 seconds.
+                // ============================================================
+                
+                // Distance slowly increases from 20cm to 40cm, then resets
+                dist += 0.5f;
+                if (dist > 40.0f) dist = 20.0f;
+
+                // Toggle battery every 5th tick (~10 seconds)
+                static int tick = 0;
+                tick++;
+                if (tick % 5 == 0) battPresent = !battPresent;
+
+                // Toggle compartment every 7th tick (~14 seconds)
+                if (tick % 7 == 0) compartClosed = !compartClosed;
+                
+                // ============================================================
+                // SIMULATION MODE BLOCK END
+                // ============================================================
+
+                // ============================================================
+                // REAL HARDWARE MODE (COMMENTED OUT)
+                // ============================================================
+                // To use real hardware:
+                // 1. Comment out the simulation block above
+                // 2. Uncomment the block below
+                // 3. Make sure sensors are connected to the correct pins
+                // 4. Upload the code
+                // ============================================================
+                /*
+                // Read real sensors
+                dist = getDistance();                        // HC-SR04 ultrasonic
+                battPresent = (digitalRead(BATTERY_PIN) == LOW);  // Hall sensor / push button
+                compartClosed = (readTamperDebounced() == LOW);   // Tamper switch
+
+                // Auto-trigger alarm if battery missing AND compartment open
+                if (!battPresent && !compartClosed && state != MAINTENANCE) {
+                    state = ALARM;
+                    stateString = "ALARM";
+                    alarmActive = true;
+                }
+                */
+
+                // ============================================================
+                // SEND DATA TO ANDROID APP
+                // ============================================================
+                sendSensorData();                    // Sends JSON over Bluetooth
+            }
+        }
+    }
+
+    // ============================================================
+    // READ SENSORS FOR STATE MACHINE
+    // ============================================================
+    // In simulation mode, these values are updated by the simulation block
+    // In real hardware mode, these read actual sensors
+    // ============================================================
+    bool lidClosed        = (readTamperDebounced() == LOW);
+    bool batteryPresent   = (digitalRead(BATTERY_PIN) == LOW);
+    float distance        = getDistance();
+    bool batteryDetected  = (distance > 2.0 && distance < 30.0);
+
+    // State machine (unchanged)
+    runStateMachine(lidClosed, batteryPresent, batteryDetected);
+
+    delay(10);
 }
