@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "author": "Battery Monitor System",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    {
+      "type": "wokwi-hc-sr04",
+      "id": "ultrasonic1",
+      "top": -123.3,
+      "left": -253.7,
+      "attrs": { "distance": "21" }
+    },
+    { "type": "board-mfrc522", "id": "rfid1", "top": -242.65, "left": 118.64, "attrs": {} },
+    {
+      "type": "wokwi-buzzer",
+      "id": "bz1",
+      "top": -20,
+      "left": 280,
+      "attrs": { "volume": "0.15", "frequency": "4000" }
+    },
+    {
+      "type": "wokwi-slide-switch",
+      "id": "swTamper",
+      "top": 100.4,
+      "left": -246.5,
+      "attrs": { "position": "1" }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btnBattery",
+      "top": 246.2,
+      "left": -105.6,
+      "attrs": { "pressed": "false", "color": "red", "bounce": "1" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "ledAlarm",
+      "top": -51.6,
+      "left": 128.6,
+      "attrs": { "color": "red" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r1",
+      "top": 13.55,
+      "left": 115.2,
+      "rotate": 90,
+      "attrs": { "resistance": "100" }
+    }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "ultrasonic1:VCC", "esp:5V", "red", [ "v0" ] ],
+    [ "ultrasonic1:GND", "esp:GND.1", "black", [ "v0" ] ],
+    [ "ultrasonic1:TRIG", "esp:32", "yellow", [ "v0" ] ],
+    [ "ultrasonic1:ECHO", "esp:33", "orange", [ "v0" ] ],
+    [ "rfid1:SDA", "esp:4", "green", [ "h37.04", "v342.95" ] ],
+    [ "rfid1:SCK", "esp:18", "blue", [ "h65.84", "v294.95" ] ],
+    [ "rfid1:MOSI", "esp:23", "purple", [ "h-160", "v290" ] ],
+    [ "rfid1:MISO", "esp:19", "brown", [ "h46.64", "v266.15" ] ],
+    [ "rfid1:RST", "esp:5", "pink", [ "h8.24", "v266.15", "h-33.64" ] ],
+    [ "rfid1:3.3V", "esp:3V3", "red", [ "h-170", "v140" ] ],
+    [ "rfid1:GND", "esp:GND.2", "black", [ "h-20", "v160" ] ],
+    [ "bz1:2", "esp:25", "green", [ "v156.8", "h-345.8", "v-115.2" ] ],
+    [ "bz1:1", "esp:GND.3", "black", [ "h-80", "v-60" ] ],
+    [ "ledAlarm:A", "esp:26", "red", [ "v102.8", "h-115.2", "v22" ] ],
+    [ "ledAlarm:C", "r1:1", "black", [ "v-9.6", "h-66.8" ] ],
+    [ "r1:2", "esp:GND.3", "black", [ "h-0.55", "v38.05" ] ],
+    [ "swTamper:2", "esp:GND.4", "black", [ "v10", "h-30", "v-40" ] ],
+    [ "btnBattery:1.l", "esp:14", "blue", [ "v-38.4", "h20", "v-86.4" ] ],
+    [ "btnBattery:1.r", "esp:GND.4", "black", [ "h-10", "v-30" ] ],
+    [ "btnBattery:1.r", "esp:GND.1", "green", [ "v0", "h29", "v-105.6" ] ],
+    [ "swTamper:1", "esp:13", "green", [ "v28.8" ] ],
+    [ "esp:GND.1", "swTamper:2", "black", [ "h0" ] ]
+  ],
+  "dependencies": {}
+}

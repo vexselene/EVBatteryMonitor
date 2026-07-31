@@ -45,40 +45,24 @@ The system is organized into three layers:
 ## Repository Structure
 
 ```
-.
-├── android_app/          # Android Studio project (MVVM + LiveData)
-│   ├── java/
-│   │   ├── data/
-│   │   │   ├── datasource/
-│   │   │   │   ├── BluetoothDataSource.java
-│   │   │   │   └── DeviceDataSource.java
-│   │   │   ├── model/
-│   │   │   │   └── DeviceStatus.java
-│   │   │   └── repository/
-│   │   │       └── DeviceRepository.java
-│   │   └── ui/
-│   │       ├── auth/
-│   │       │   ├── AuthActivity.java
-│   │       │   └── AuthViewModel.java
-│   │       ├── main/
-│   │       │   ├── MainActivity.java
-│   │       │   ├── MainViewModel.java
-│   │       │   └── MainViewModelFactory.java
-│   │       └── splash/
-│   │           └── SplashActivity.java
-│   └── res/
-│       └── layout/
-│           └── activity_main.xml
-├── firmware/
-│   ├── app_version/      # Bluetooth-only firmware
-│   │   └── main.cpp
-│   └── blynk_version/    # Bluetooth + Wi-Fi + Blynk firmware
-│       └── main.cpp
-├── wokwi_simulation/     # Wokwi project files
-│   └── diagram.json
-├── blynk_dashboard/      # Template export and datastream configuration
-├── docs/                 # Project report and supporting documents
-│   └── report.pdf
+EVBatteryMonitor/
+├── app/                          # Android application
+│   └── src/main/
+│       ├── java/com/vex/evbatterymonitor/
+│       │   ├── data/
+│       │   │   ├── datasource/BluetoothDataSource.java
+│       │   │   ├── model/DeviceStatus.java
+│       │   │   └── repository/DeviceRepository.java
+│       │   └── ui/
+│       │       ├── auth/AuthActivity.java
+│       │       ├── main/MainActivity.java
+│       │       └── splash/SplashActivity.java
+│       └── res/
+│           ├── layout/activity_main.xml
+│           ├── drawable/
+│           └── values/colors.xml, strings.xml, themes.xml
+├── esp32devkitv1/              # ESP32 firmware (PlatformIO)
+│   └── src/main.cpp
 └── README.md
 ```
 
@@ -91,43 +75,6 @@ The project was validated using a combination of simulation and hardware testing
 - Blynk cloud connectivity and data updates were verified using the ESP32 over Wi-Fi.
 
 The complete hardware prototype was not physically assembled.
-
-## Screenshots
-
-### Android Application
-
-*(Add screenshots here)*
-
-### Wokwi Simulation
-
-*(Add circuit screenshot here)*
-
-### Blynk Dashboard
-
-*(Add dashboard screenshot here)*
-
-## Getting Started
-
-### Android Application
-
-1. Open the `android_app/` project in Android Studio.
-2. Build and install the application on your device.
-3. Enable Bluetooth and pair your phone with the ESP32.
-4. Launch the application and connect to the ESP32.
-5. Authenticate using the secure token-based protocol.
-
-### ESP32 Firmware
-
-1. Open the firmware folder using PlatformIO or Arduino IDE.
-2. Select `blynk_version/` for (Bluetooth + Wi-Fi + Blynk).
-3. Configure Wi-Fi credentials and Blynk authentication token (if using the Blynk version).
-4. Build and upload the firmware to the ESP32.
-
-### Wokwi Simulation
-
-1. Import the `wokwi_simulation/diagram.json` into Wokwi.
-2. Upload the firmware code to the simulated ESP32.
-3. Test sensor behavior and state transitions without hardware.
 
 ## Communication Protocol
 
